@@ -1,48 +1,76 @@
-"""Text-generation API primitives; no tokenizer or tensor dependency."""
+"""LM v2 exceptions, result types, and streaming primitives for Hy-MT2-1.8B."""
 from __future__ import annotations
+
 from dataclasses import dataclass
 import math
 import os
 import threading
 from types import MappingProxyType
-
+from typing import Any
 
 
 class GenerationError(RuntimeError):
-    def __init__(self, message, *, native_code=None, operation=None):
+    _category = "internal"
+
+    def __init__(self, message: str, *, native_code: int | None = None,
+                 operation: str | None = None, code: str | None = None):
         super().__init__(message)
         self.native_code = native_code
         self.operation = operation
+        self.code = code
+
+    @property
+    def category(self) -> str:
+        return self._category
 
 
 class InputError(GenerationError, ValueError):
-    pass
+    _category = "input"
 
 
 class UnsupportedFeatureError(GenerationError):
-    pass
+    _category = "unsupported"
 
 
 class BusyError(GenerationError):
-    pass
+    _category = "busy"
 
 
 class ClosedError(GenerationError):
-    pass
+    _category = "closed"
 
 
-class InferenceError(GenerationError):
-    pass
+class ResourceError(GenerationError):
+    _category = "resource"
+
+
+class AuthorizationError(GenerationError):
+    _category = "authorization"
+
+
+class BackendError(GenerationError):
+    _category = "backend"
+
+
+class InferenceError(BackendError):
+    """Backwards-compatible alias for backend inference failures."""
+    _category = "backend"
+
+
+class InternalError(GenerationError):
+    _category = "internal"
 
 
 @dataclass(frozen=True)
 class GenerationResult:
     text: str
     finish_reason: str
+    thinking: str = ""
     audio: None = None
+    statistics: Any = None
 
     @property
-    def is_complete(self):
+    def is_complete(self) -> bool:
         return self.finish_reason == "stop"
 
 
@@ -51,261 +79,247 @@ class GenerationUpdate:
     text: str
     delta: str
     finish_reason: str | None = None
+    thinking_delta: str = ""
+    audio_delta: None = None
 
     @property
-    def is_final(self):
+    def is_final(self) -> bool:
         return self.finish_reason is not None
 
 
-@dataclass(frozen=True)
-class GenerationCapabilities:
-    input_types: tuple
-    message_roles: tuple
-    streaming: bool
-    generation_parameters: tuple
-    output_types: tuple = ("text",)
-    audio_output: bool = False
-    cross_turn_cache: bool = False
-    conversation_history: bool = False
-    max_concurrent_requests: int = 1
-    max_instances_per_process: int = 1
-
-
-def prepare_request(prompt, messages, parameters, supported):
-    if (prompt is None) == (messages is None):
-        raise InputError("Provide exactly one of prompt or messages")
-    if prompt is not None:
-        messages = [{"role": "user", "content": prompt}]
+def _validate_messages(messages: Any) -> list[dict[str, Any]]:
     if not isinstance(messages, (list, tuple)) or not messages:
         raise InputError("messages must be a nonempty list or tuple")
-    if len(messages)>128: raise InputError("At most 128 messages are allowed")
-    if len(messages) > 2 or any(isinstance(m, dict) and m.get("role") == "assistant" for m in messages):
-        raise UnsupportedFeatureError("Translation accepts one user message with optional system instructions; no conversation history")
-    copied, previous, content_bytes = [], None, 0
+    copied: list[dict[str, Any]] = []
+    has_system = False
+    has_user = False
     for index, message in enumerate(messages):
         if not isinstance(message, dict) or set(message) != {"role", "content"}:
             raise InputError("Each message requires only role and content")
         role, content = message["role"], message["content"]
-        if not isinstance(role, str) or len(role)>9:
+        if not isinstance(role, str):
             raise InputError("Message role must be a string")
-        if role not in ("system", "user", "assistant"):
+        if role in ("assistant", "tool"):
+            raise UnsupportedFeatureError(
+                "Hy-MT2-1.8B is single-turn only and does not accept assistant/tool history"
+            )
+        if role not in ("system", "user"):
             raise UnsupportedFeatureError(f"Unsupported message role: {role}")
         if isinstance(content, list):
-            if len(content) > 128:
-                raise InputError("At most 128 ordered text entries are supported")
-            values = []
-            characters = 0
+            parts = []
             for item in content:
                 if not isinstance(item, dict) or not isinstance(item.get("type"), str):
-                    raise InputError("Each content entry requires a type")
+                    raise InputError("Each content entry requires a string type")
                 if item["type"] != "text":
-                    raise UnsupportedFeatureError("This translation model supports text only")
+                    raise UnsupportedFeatureError("Hy-MT2-1.8B supports text input only")
                 if set(item) != {"type", "text"} or not isinstance(item["text"], str):
                     raise InputError("A text entry requires only type and string text")
-                characters += len(item["text"])
-                if characters > 65536:
-                    raise InputError("Message content exceeds the bounded text budget")
-                values.append(item["text"])
-            content = "".join(values)
-        if not isinstance(content, str) or len(content)>65536:
-            raise InputError("Message content exceeds 65536 aggregate UTF-8 bytes")
-        if not content.strip() or "\0" in content:
-            raise InputError("Message content must be nonempty text without NUL")
-        try:
-            content_bytes+=len(content.encode("utf-8"))
-            if content_bytes>65536: raise InputError("Message content exceeds 65536 aggregate UTF-8 bytes")
-        except UnicodeError as exc:
-            raise InputError("Message content must be valid UTF-8") from exc
+                parts.append(item["text"])
+            content = "".join(parts)
+        if not isinstance(content, str):
+            raise InputError("Message content must be a string or list of text entries")
+        if "\0" in content:
+            raise InputError("Message content must not contain NUL bytes")
         if "<｜" in content or "<|im_" in content:
-            raise InputError("Model control markers must not occur in message content")
+            raise InputError("Model control markers must not appear in message content")
         if role == "system":
-            valid = index == 0
-        elif role == "user":
-            valid = previous in (None, "system", "assistant")
+            if index != 0 or has_system:
+                raise InputError("system message must appear first at most once")
+            has_system = True
         else:
-            valid = previous == "user"
-        if not valid:
-            raise InputError("Expected optional system then alternating user/assistant messages")
+            if has_user:
+                raise UnsupportedFeatureError("Hy-MT2-1.8B accepts a single user message only")
+            if not content.strip():
+                raise InputError("User message content must be non-empty")
+            has_user = True
         copied.append({"role": role, "content": content})
-        previous = role
-    if previous != "user":
+    if not has_user:
         raise InputError("Last message must be user")
-    explicit = {k: v for k, v in parameters.items() if v is not None}
-    for key, value in explicit.items():
-        if key == "do_sample":
-            valid = isinstance(value, bool)
-        elif key in ("max_new_tokens", "top_k"):
-            valid = isinstance(value, int) and not isinstance(value, bool) and (1 if key == "max_new_tokens" else 0) <= value <= 2147483647
-        else:
-            try:
-                valid = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0
-            except OverflowError:
-                valid = False
-            if key == "top_p":
-                valid = valid and value <= 1
-        if not valid:
-            raise InputError(f"Invalid {key}")
-    # The native request validator also checks the loaded model defaults.
-    greedy = explicit.get("do_sample") is False or explicit.get("top_k") == 1
-    if greedy and any(k in explicit for k in ("temperature", "top_p", "top_k")):
-        raise InputError("Explicit sampling parameters conflict with effective greedy decoding")
-    missing = set(explicit) - set(supported)
-    if missing:
-        raise UnsupportedFeatureError("Runtime cannot override: " + ", ".join(sorted(missing)))
-    return {"messages": copied, **explicit}
+    return copied
+
+
+def build_request_payload(
+    messages: Any,
+    *,
+    max_new_tokens: int | None = None,
+    do_sample: bool | None = None,
+    temperature: float | None = None,
+    top_p: float | None = None,
+    top_k: int | None = None,
+    repetition_penalty: float | None = None,
+    presence_penalty: float | None = None,
+    frequency_penalty: float | None = None,
+    seed: int | None = None,
+    thinking: bool = False,
+    return_audio: bool = False,
+    past_key_values: Any = None,
+    count_only: bool = False,
+) -> dict[str, Any]:
+    if type(thinking) is not bool:
+        raise InputError("thinking must be a boolean")
+    if thinking:
+        raise UnsupportedFeatureError("Hy-MT2-1.8B does not support thinking mode")
+    if type(return_audio) is not bool:
+        raise InputError("return_audio must be a boolean")
+    if return_audio:
+        raise UnsupportedFeatureError("Hy-MT2-1.8B supports text output only, without audio")
+    if past_key_values is not None:
+        raise UnsupportedFeatureError("Hy-MT2-1.8B is single-turn only and does not support past_key_values")
+
+    copied = _validate_messages(messages)
+    payload: dict[str, Any] = {"messages": copied}
+
+    if max_new_tokens is not None:
+        if type(max_new_tokens) is not int or not 1 <= max_new_tokens <= 2147483647:
+            raise InputError("max_new_tokens must be a positive integer")
+        payload["max_new_tokens"] = max_new_tokens
+
+    if count_only:
+        return payload
+
+    if do_sample is not None:
+        if type(do_sample) is not bool:
+            raise InputError("do_sample must be a boolean")
+        payload["do_sample"] = do_sample
+    if temperature is not None:
+        if isinstance(temperature, bool) or not isinstance(temperature, (int, float)) or not math.isfinite(temperature) or temperature <= 0:
+            raise InputError("temperature must be a positive finite number")
+        payload["temperature"] = float(temperature)
+    if top_p is not None:
+        if isinstance(top_p, bool) or not isinstance(top_p, (int, float)) or not math.isfinite(top_p) or not (0 < top_p <= 1):
+            raise InputError("top_p must be a finite number in (0, 1]")
+        payload["top_p"] = float(top_p)
+    if top_k is not None:
+        if type(top_k) is not int or not 0 <= top_k <= 2147483647:
+            raise InputError("top_k must be a non-negative integer")
+        if top_k == 1:
+            raise InputError("top_k=1 conflicts with sampling; use do_sample=False for greedy decoding")
+        payload["top_k"] = top_k
+    if repetition_penalty is not None:
+        if isinstance(repetition_penalty, bool) or not isinstance(repetition_penalty, (int, float)) or not math.isfinite(repetition_penalty) or repetition_penalty <= 0:
+            raise InputError("repetition_penalty must be a positive finite number")
+        payload["repetition_penalty"] = float(repetition_penalty)
+    if presence_penalty is not None:
+        if isinstance(presence_penalty, bool) or not isinstance(presence_penalty, (int, float)) or not math.isfinite(presence_penalty) or not (-2 <= presence_penalty <= 2):
+            raise InputError("presence_penalty must be a finite number in [-2, 2]")
+        payload["presence_penalty"] = float(presence_penalty)
+    if frequency_penalty is not None:
+        if isinstance(frequency_penalty, bool) or not isinstance(frequency_penalty, (int, float)) or not math.isfinite(frequency_penalty) or not (-2 <= frequency_penalty <= 2):
+            raise InputError("frequency_penalty must be a finite number in [-2, 2]")
+        payload["frequency_penalty"] = float(frequency_penalty)
+    if seed is not None:
+        if type(seed) is not int:
+            raise InputError("seed must be an integer")
+        payload["seed"] = seed
+
+    has_sampling_knob = any(k in payload for k in ("temperature", "top_p", "top_k"))
+    if has_sampling_knob and payload.get("do_sample") is not True:
+        raise InputError("Explicit temperature/top_p/top_k require do_sample=True")
+
+    return payload
 
 
 class GenerationStream:
-    """An owned request. Use with, especially when leaving iteration early."""
-    def __init__(self, model, request):
-        self._pid=os.getpid()
-        self._model, self._request = model, request
-        self._iterator = None
-        self._cancel = threading.Event()
+    """Thread-safe streaming handle for a single generation request."""
+
+    def __init__(self, model: Any, stream_handle: Any):
+        self._pid = os.getpid()
+        self._model = model
+        self._handle = stream_handle
         self._closed = False
-        self._result = None
-        self._error = None
-        self._iterating = threading.Lock()
+        self._result: GenerationResult | None = None
+        self._error: BaseException | None = None
+        self._lock = threading.Lock()
 
-    def _check_process(self):
-        if self._pid!=os.getpid(): raise InferenceError("Stream inherited through fork; use spawn/exec",native_code=-4)
+    def _check_process(self) -> None:
+        if self._pid != os.getpid():
+            raise ClosedError("Stream inherited through fork; use spawn/exec")
 
-    def __enter__(self):
+    def __enter__(self) -> "GenerationStream":
         self._check_process()
         if self._closed:
             raise ClosedError("Generation stream is closed")
         return self
 
-    def __exit__(self, *_):
+    def __exit__(self, *_: Any) -> None:
         self.close()
 
-    def __iter__(self):
+    def __iter__(self) -> "GenerationStream":
         return self
 
-    def _advance(self):
-        try:
-            update = next(self._iterator)
-        except StopIteration as exc:
-            self._error = InferenceError("Generation ended without a final update")
-            raise self._error from exc
-        except BaseException as exc:
-            self._error = exc
-            raise
-        if update.is_final:
-            self._result = GenerationResult(update.text, update.finish_reason)
-        return update
-
-    def __next__(self):
+    def __next__(self) -> GenerationUpdate:
         self._check_process()
-        if not self._iterating.acquire(blocking=False):
+        if not self._lock.acquire(blocking=False):
             raise BusyError("Stream iteration is already active")
         try:
             if self._closed or self._result is not None or self._error is not None:
                 raise StopIteration
-            if self._iterator is None:
-                self._iterator = self._model._iterate(self._request, self._cancel)
-            return self._advance()
+            event = self._model._stream_next(self._handle)
+            if event is None:
+                raise StopIteration
+            update = GenerationUpdate(
+                text=event.get("text", ""),
+                delta=event.get("delta", ""),
+                finish_reason=event.get("finish_reason"),
+                thinking_delta=event.get("thinking_delta", ""),
+            )
+            if update.is_final:
+                stats = event.get("statistics")
+                self._result = GenerationResult(
+                    text=update.text,
+                    finish_reason=update.finish_reason or "stop",
+                    thinking=event.get("thinking", ""),
+                    audio=None,
+                    statistics=MappingProxyType(dict(stats)) if isinstance(stats, dict) else None,
+                )
+            return update
+        except StopIteration:
+            raise
+        except BaseException as exc:
+            self._error = exc
+            raise
         finally:
-            self._iterating.release()
+            self._lock.release()
 
     @property
-    def result(self):
+    def result(self) -> GenerationResult:
         self._check_process()
         if self._error is not None:
             raise InferenceError("Generation failed; no final result") from self._error
         if self._result is None:
-            raise BusyError("Generation has no final result")
+            raise BusyError("Generation has no final result yet")
         return self._result
 
-    def close(self):
+    def close(self) -> None:
         self._check_process()
-        if not self._iterating.acquire(blocking=False):
+        if not self._lock.acquire(blocking=False):
             raise BusyError("Wait for active stream iteration before close")
         try:
             if self._closed:
                 return
-            iterator = self._iterator
-            try:
-                if iterator is not None:
-                    self._cancel.set()
-                    # Keep reading queued text and let the native terminal state decide
-                    # whether the cancellation request arrived in time.
-                    while self._result is None and self._error is None:
-                        self._advance()
-            finally:
-                try:
-                    if iterator is not None:
-                        iterator.close()
-                finally:
-                    self._closed = True
-                    with self._model._request_lock:
-                        self._model._active = None
-                    self._iterator = None
-                    self._request = None
-                    self._model = None
+            handle = self._handle
+            if handle is not None:
+                if self._result is None and self._error is None:
+                    self._model._stream_cancel(handle)
+                    try:
+                        while True:
+                            event = self._model._stream_next(handle)
+                            if event is None:
+                                break
+                            if event.get("finish_reason") is not None:
+                                stats = event.get("statistics")
+                                self._result = GenerationResult(
+                                    text=event.get("text", ""),
+                                    finish_reason=event["finish_reason"],
+                                    thinking=event.get("thinking", ""),
+                                    audio=None,
+                                    statistics=MappingProxyType(dict(stats)) if isinstance(stats, dict) else None,
+                                )
+                                break
+                    except BaseException as exc:
+                        self._error = exc
+                self._model._stream_close(handle)
+            self._handle = None
+            self._closed = True
         finally:
-            self._iterating.release()
-
-
-class GenerationModelMixin:
-    @classmethod
-    def from_pretrained(cls, model_dir, *, runtime=None):
-        return cls(model_dir, runtime=runtime)
-
-    def _check_process(self):
-        if self._pid!=os.getpid(): raise InferenceError("Model inherited through fork; use spawn/exec",native_code=-4)
-
-    def _initialize_generation(self, capabilities, defaults):
-        self._pid=os.getpid()
-        self._active = None
-        self._request_lock = threading.Lock()
-        self._failed = False
-        self._capabilities = capabilities
-        self._generation_config = MappingProxyType(dict(defaults))
-
-    @property
-    def capabilities(self):
-        self._check_process()
-        return self._capabilities
-
-    @property
-    def generation_config(self):
-        self._check_process()
-        return self._generation_config
-
-    def _check_idle(self):
-        if not self._handle:
-            raise ClosedError("Model is closed")
-        if self._failed:
-            raise InferenceError("Model failed; close and recreate it")
-        if self._active is not None:
-            raise BusyError("Close the active request before starting another")
-
-    def generate_stream(self, messages, *, max_new_tokens=None,
-                        do_sample=None, temperature=None, top_p=None, top_k=None,
-                        repetition_penalty=None, return_audio=False):
-        self._check_process()
-        if type(return_audio) is not bool:
-            raise InputError("return_audio must be boolean")
-        if return_audio:
-            raise UnsupportedFeatureError("Translation supports text only, without audio output")
-        parameters = dict(max_new_tokens=max_new_tokens, do_sample=do_sample,
-                          temperature=temperature, top_p=top_p, top_k=top_k,
-                          repetition_penalty=repetition_penalty)
-        with self._request_lock:
-            self._check_idle()
-            request = prepare_request(None, messages, parameters, self.capabilities.generation_parameters)
-            self._validate_request(request)
-            stream = GenerationStream(self, request)
-            self._active = stream
-            return stream
-
-    def generate(self, messages, *, max_new_tokens=None,
-                 do_sample=None, temperature=None, top_p=None, top_k=None,
-                 repetition_penalty=None, return_audio=False):
-        with self.generate_stream(messages, max_new_tokens=max_new_tokens,
-                                 do_sample=do_sample, temperature=temperature, top_p=top_p,
-                                 top_k=top_k, repetition_penalty=repetition_penalty, return_audio=return_audio) as stream:
-            for _ in stream:
-                pass
-            return stream.result
+            self._lock.release()

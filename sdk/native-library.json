@@ -1,11 +1,11 @@
 {
   "filename": "libhy_mt2.so",
-  "sha256": "aa1f119bcabc97f96d6a8bd458bd8123600be2ff8793375fee79de3ec2ab693e",
-  "sdk_version": "1.1.0",
+  "sha256": "ff80ad278f50aee2e7d672709a7f185f50df205718887f485137d71f2c429cba",
+  "sdk_version": "2.0.0",
   "channel": "candidate",
   "runtime_abi": 5,
-  "qnn_runtime_manifest_sha256": "08c9512fff70f875a53356e0580ed9b083db5b6eef9d9550c471338f1585a8ec",
-  "qnn_runtime_module": "b9dc0e27131f165f9a015cf6a6c27e8ebc53f61a",
+  "qnn_runtime_manifest_sha256": "8c6592694458f9fd6820d90b39f4b9036d47025d9e4fe1588a64bab239e9f691",
+  "qnn_runtime_module": "edf0f86ecb0643d80b152c03aac03d65ceaca644",
   "model_format_module": "eb762845ba70a9f5c0b615c273a4091ed53c5102",
-  "source_revision": "acf156ce26c9daf070d72030603f5ef6b4015a66"
+  "source_revision": "58ad2f356512529543e670118c83960690aeb974"
 }

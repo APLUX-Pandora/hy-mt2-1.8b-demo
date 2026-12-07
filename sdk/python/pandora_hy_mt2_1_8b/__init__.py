@@ -1,8 +1,41 @@
-"""Pandora Hy-MT2-1.8B: independent text translation requests (LM v1)."""
+"""Pandora Hy-MT2-1.8B: stateless single-turn text translation SDK (LM v2)."""
+from ._generation import (
+    AuthorizationError,
+    BackendError,
+    BusyError,
+    ClosedError,
+    GenerationError,
+    GenerationResult,
+    GenerationStream,
+    GenerationUpdate,
+    InferenceError,
+    InputError,
+    InternalError,
+    ResourceError,
+    UnsupportedFeatureError,
+)
 from ._native import LanguageModel
-from ._generation import (GenerationResult, GenerationUpdate, GenerationCapabilities, GenerationError, InputError, UnsupportedFeatureError, BusyError, ClosedError, InferenceError)
-from ._runtime import Runtime, CpuOptions, QnnOptions, RuntimeNativeError
+from ._runtime import CpuOptions, QnnOptions, Runtime, RuntimeNativeError
 
-__version__ = "1.1.0"
+__version__ = "2.0.0"
 
-__all__ = ["LanguageModel", "GenerationResult", "GenerationUpdate", "GenerationCapabilities", "GenerationError", "InputError", "UnsupportedFeatureError", "BusyError", "ClosedError", "InferenceError", "Runtime", "CpuOptions", "QnnOptions", "RuntimeNativeError"]
+__all__ = [
+    "LanguageModel",
+    "GenerationResult",
+    "GenerationUpdate",
+    "GenerationStream",
+    "GenerationError",
+    "InputError",
+    "UnsupportedFeatureError",
+    "BusyError",
+    "ClosedError",
+    "ResourceError",
+    "AuthorizationError",
+    "BackendError",
+    "InferenceError",
+    "InternalError",
+    "Runtime",
+    "CpuOptions",
+    "QnnOptions",
+    "RuntimeNativeError",
+]

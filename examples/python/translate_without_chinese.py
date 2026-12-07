@@ -23,7 +23,6 @@ messages = [{"role": "user", "content": prompt}]
 with LanguageModel.from_pretrained(MODEL_DIR) as model:
     result = model.generate(
         messages,
-        max_new_tokens=4096,
         do_sample=True,
         temperature=0.7,
         top_p=0.6,

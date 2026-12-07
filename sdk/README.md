@@ -31,7 +31,7 @@ After [model setup](../docs/MODEL_SETUP.md), run from the Demo root in the same 
 **Chinese-related translation — use this template when either language is Chinese.**
 Fill `target_language` with a Chinese name from the language table, such as `英语`.
 
-The examples explicitly pass this Demo's translation preset. Omitted sampling options use the loaded model package defaults. The SDK defaults to a 256-token output limit. The Demo uses an explicit 4096-token ceiling to preserve its EOS/context-bounded behavior; the total context and input limits still apply.
+The SDK defaults to greedy decoding (`do_sample=False`) with `max_new_tokens=None` (bounded by EOS or the remaining usable context out of 8,160 tokens). The examples below pass this Demo's recommended translation sampling preset explicitly. Pass `max_concurrency=K` for concurrent requests and `async_init=True` for faster multi-shard loading.
 
 ```python
 from pandora_hy_mt2_1_8b import LanguageModel
@@ -47,7 +47,6 @@ messages = [{"role": "user", "content": prompt}]
 with LanguageModel.from_pretrained("models") as model:
     result = model.generate(
         messages,
-        max_new_tokens=4096,
         do_sample=True,
         temperature=0.7,
         top_p=0.6,
@@ -75,7 +74,6 @@ messages = [{"role": "user", "content": prompt}]
 with LanguageModel.from_pretrained("models") as model:
     result = model.generate(
         messages,
-        max_new_tokens=4096,
         do_sample=True,
         temperature=0.7,
         top_p=0.6,

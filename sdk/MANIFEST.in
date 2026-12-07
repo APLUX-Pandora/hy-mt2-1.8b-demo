@@ -2,3 +2,4 @@ include native-library.json
 recursive-include lib *
 include qnn-runtime-files.json qnn-runtime-manifest.json
 include wheels/pandora_runtime-*.whl
+include wheels/pandora_openai-*.whl

@@ -1,100 +1,118 @@
 #ifndef HY_MT2_H
 #define HY_MT2_H
+
 #include <stddef.h>
 #include <stdint.h>
 #include "pandora_runtime.h"
+
 #if defined(_WIN32)
 #define HY_MT2_API __declspec(dllexport)
 #else
 #define HY_MT2_API __attribute__((visibility("default")))
 #endif
-#define HY_MT2_VERSION "1.1.0"
+
+#define HY_MT2_VERSION_MAJOR 2
+#define HY_MT2_VERSION_MINOR 0
+#define HY_MT2_VERSION_PATCH 0
+#define HY_MT2_VERSION "2.0.0"
+#define HY_MT2_ABI_VERSION 2
+
 #ifdef __cplusplus
 extern "C" {
 #endif
-typedef struct hy_mt2_engine hy_mt2_engine;
-enum { HY_MT2_OK = 0, HY_MT2_ARG = -1, HY_MT2_MODEL = -2, HY_MT2_NPU = -3,
-       HY_MT2_STATE = -4, HY_MT2_INTERNAL = -5, HY_MT2_CANCELLED = -6,
-       HY_MT2_UNSUPPORTED = -7 };
-enum { HY_MT2_IDLE = 0, HY_MT2_PREPARED, HY_MT2_RUNNING, HY_MT2_DONE, HY_MT2_STOPPED, HY_MT2_FAILED };
-/* Rendered prompt budget, including BOS and template: 32..8191 tokens;
- * default 512. This is the accepted option range. A request within that range
- * must still fit the configured context and satisfy backend constraints. */
-typedef struct { uint32_t struct_size; uint32_t max_input_tokens; } hy_mt2_options;
-typedef struct {
-    uint32_t struct_size;
-    uint32_t state;
-    uint64_t prompt_tokens;
-    uint64_t generated_tokens;
-    double init_ms;
-    double first_token_ms;
-    double generation_ms;
-    double tokens_per_second;
-} hy_mt2_stats;
-typedef void (*hy_mt2_notify)(void *user);
-/* Synchronous translation engine with automatic AIDEM model loading.
- * Sequence: create -> start -> generate -> read_text -> get_stats; repeat; destroy.
- * generate blocks and notifies on queued output. read_text may be called from notify.
- * Backend computation runs on a model-owned worker; notifications are relayed on
- * the synchronous generate caller. The application owns timeout and transport. There is one engine per process (vendor restriction).
- * Only abort, read_text and get_stats may run concurrently with generate. Never call
- * abort from notify; request it from a separate application thread. Repeat abort if
- * cancellation races with start-up. destroy requires generate and readers to finish.
- * UTF-8 output is bytes: reads may split a character; decode incrementally.
- * Generation omission/null uses the common LM defaults; get_info reports the effective
- * sampler and resolved generation settings. The Demo passes its preset explicitly. Each start clears conversation history. Repeated output can vary.
- * Strings returned by error functions remain owned by the library.
- */
+
+typedef enum hy_mt2_status {
+    HY_MT2_OK = 0,
+    HY_MT2_ERR_INVALID_ARGUMENT = 1,
+    HY_MT2_ERR_UNSUPPORTED = 2,
+    HY_MT2_ERR_BUSY = 3,
+    HY_MT2_ERR_CLOSED = 4,
+    HY_MT2_ERR_RESOURCE = 5,
+    HY_MT2_ERR_AUTHORIZATION = 6,
+    HY_MT2_ERR_BACKEND = 7,
+    HY_MT2_ERR_INTERNAL = 8,
+    HY_MT2_ERR_CONTEXT_LENGTH_EXCEEDED = 9
+} hy_mt2_status_t;
+
+typedef struct hy_mt2_model hy_mt2_model_t;
+typedef struct hy_mt2_stream hy_mt2_stream_t;
+
+/* Library version string (statically allocated, do not free). */
 HY_MT2_API const char *hy_mt2_version(void);
-HY_MT2_API hy_mt2_options hy_mt2_default_options(void);
-HY_MT2_API hy_mt2_engine *hy_mt2_create(const char *model_dir, const hy_mt2_options *options);
-/* NULL runtime selects CPU default, burst, normal and QNN device 0; handles are provider-local.
- * Output slot must be empty; model retains runtime state until destroy. */
-HY_MT2_API int hy_mt2_create_with_runtime(const char *model_dir, const hy_mt2_options *options, pandora_runtime_t *runtime, hy_mt2_engine **out);
-/* Clears the owned slot only after checked native teardown succeeds.
- * A vendor cleanup failure retains the complete dependency owner and returns NPU;
- * the failed instance cannot be reused. Its error remains available through last_error.
- * Returns STATE for inherited/running models without touching the slot. */
-HY_MT2_API int hy_mt2_destroy_owned(hy_mt2_engine **slot);
-HY_MT2_API void hy_mt2_destroy(hy_mt2_engine *engine);
-HY_MT2_API const char *hy_mt2_create_error(void);
-HY_MT2_API int hy_mt2_create_error_code(void);
-HY_MT2_API const char *hy_mt2_last_error(hy_mt2_engine *engine);
-/* Languages: zh en ja ko fr de es ar th. Source and target must differ.
- * start validates UTF-8, language codes and the actual tokenizer budget.
- */
-/* Return exact prompt token count, or a negative error, without preparing generation.
- * This may exceed max_input_tokens. Call only when no translation is prepared/running.
- */
-HY_MT2_API int hy_mt2_count_prompt_tokens(hy_mt2_engine *engine, const char *utf8, const char *source, const char *target);
-HY_MT2_API int hy_mt2_start(hy_mt2_engine *engine, const char *utf8, const char *source, const char *target);
-/* Generic LLM request: JSON object with messages (role/content string array).
- * Omitted/null sampling controls use the loaded model package defaults.
- * max_new_tokens defaults to 256. Explicit temperature/top_p/top_k require
- * sampling to be enabled. top_k=0 disables candidate count filtering.
- * The configured context has 8192 total positions for the rendered prompt
- * (including BOS) and generated tokens. The effective output limit is the
- * smaller of the requested new tokens and the remaining configured context.
- * Successful generation reports stop on natural completion or length when it
- * reaches the effective limit. Confirmed cancellation reports cancelled.
- * Oversized input is rejected without truncation. A backend execution failure,
- * including a provider context-limit error, returns a negative status without
- * a successful finish reason.
- * No translation instruction is inserted. Each request starts a fresh session.
- * Input/output JSON buffers use UTF-8. Result query follows get_info sizing rules.
- */
-HY_MT2_API int hy_mt2_start_messages(hy_mt2_engine *engine, const char *request_json);
-HY_MT2_API int hy_mt2_count_messages(hy_mt2_engine *engine, const char *request_json);
-HY_MT2_API int hy_mt2_get_result(hy_mt2_engine *engine, char *output, size_t capacity);
-HY_MT2_API int hy_mt2_generate(hy_mt2_engine *engine, hy_mt2_notify notify, void *user);
-/* Return bytes copied, zero if queue empty, or a negative error. Does not add NUL. */
-HY_MT2_API int hy_mt2_read_text(hy_mt2_engine *engine, char *output, size_t capacity);
-HY_MT2_API int hy_mt2_abort(hy_mt2_engine *engine);
-HY_MT2_API int hy_mt2_get_stats(hy_mt2_engine *engine, hy_mt2_stats *stats);
-/* JSON capabilities and current resolved settings. Returns required bytes including
- * NUL if the buffer is small, or a negative status on error. */
-HY_MT2_API int hy_mt2_get_info(hy_mt2_engine *engine, char *output, size_t capacity);
+
+/* Thread-local last error message (borrowed until next API call on this thread). */
+HY_MT2_API const char *hy_mt2_last_error(void);
+
+/* Free a heap-allocated UTF-8 JSON string returned by this library. NULL is a no-op. */
+HY_MT2_API void hy_mt2_free_string(char *str);
+
+/* Open a Hy-MT2-1.8B model from `model_dir`.
+ * `runtime` may be NULL to use the default SDK Runtime (CPU default, burst, normal, device 0).
+ * `options_json` may be NULL or a JSON object with optional fields:
+ *   - "max_concurrency": positive integer (default 1)
+ *   - "async_init": boolean (default false; non-boolean returns HY_MT2_ERR_INVALID_ARGUMENT)
+ * On failure, `*out_model` is set to NULL. */
+HY_MT2_API hy_mt2_status_t hy_mt2_model_open(
+    const char *model_dir,
+    pandora_runtime_t *runtime,
+    const char *options_json,
+    hy_mt2_model_t **out_model);
+
+/* Close and release a model handle. Safe to pass NULL.
+ * Returns HY_MT2_ERR_BUSY if any stream or generation is still active. */
+HY_MT2_API hy_mt2_status_t hy_mt2_model_close(hy_mt2_model_t *model);
+
+/* Query model capabilities, runtime status, async_init, max_concurrency and context limits as JSON.
+ * Caller frees `*out_json` with `hy_mt2_free_string`. */
+HY_MT2_API hy_mt2_status_t hy_mt2_model_query_json(
+    hy_mt2_model_t *model,
+    char **out_json);
+
+/* Count tokens for a single-turn message request JSON without running inference.
+ * Returns JSON with: fits, input_tokens, cached_tokens, new_prefill_tokens,
+ * context_capacity, context_usable_tokens, reserved_output_tokens.
+ * Caller frees `*out_json` with `hy_mt2_free_string`. */
+HY_MT2_API hy_mt2_status_t hy_mt2_model_count_tokens_json(
+    hy_mt2_model_t *model,
+    const char *request_json,
+    char **out_json);
+
+/* Run synchronous single-turn generation. Thread-safe up to `max_concurrency`.
+ * Request JSON fields:
+ *   - "messages": array with optional leading system message + one user message (text only)
+ *   - optional: "max_new_tokens" (positive int or null for unlimited), "do_sample" (bool),
+ *     "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty",
+ *     "frequency_penalty", "seed"
+ * Omitted/null parameters use unified LM defaults (greedy, seed 42, unlimited output).
+ * Returns JSON with: text, thinking (""), finish_reason ("stop"|"length"|"cancelled"), statistics.
+ * Caller frees `*out_json` with `hy_mt2_free_string`. */
+HY_MT2_API hy_mt2_status_t hy_mt2_generate_json(
+    hy_mt2_model_t *model,
+    const char *request_json,
+    char **out_json);
+
+/* Start asynchronous streaming single-turn generation. Thread-safe up to `max_concurrency`. */
+HY_MT2_API hy_mt2_status_t hy_mt2_stream_start_json(
+    hy_mt2_model_t *model,
+    const char *request_json,
+    hy_mt2_stream_t **out_stream);
+
+/* Pull the next stream event as JSON.
+ * Returns HY_MT2_OK with `*out_event_json != NULL` for each event (non-final and one final event).
+ * Returns HY_MT2_OK with `*out_event_json == NULL` once the stream has ended cleanly.
+ * Returns non-OK on stream error. Caller frees `*out_event_json` with `hy_mt2_free_string`. */
+HY_MT2_API hy_mt2_status_t hy_mt2_stream_next_json(
+    hy_mt2_stream_t *stream,
+    char **out_event_json);
+
+/* Request cancellation of an in-flight stream. Thread-safe. */
+HY_MT2_API hy_mt2_status_t hy_mt2_stream_cancel(hy_mt2_stream_t *stream);
+
+/* Cancel (if still running), wait for completion, and free the stream. Safe to pass NULL. */
+HY_MT2_API hy_mt2_status_t hy_mt2_stream_close(hy_mt2_stream_t *stream);
+
 #ifdef __cplusplus
 }
 #endif
-#endif
+
+#endif /* HY_MT2_H */

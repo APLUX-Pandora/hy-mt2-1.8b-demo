@@ -1,4 +1,6 @@
-"""Bounded resource selection for startup; full hashes are installation-only."""
+"""Model package validation and host SoC target selection (no SHA256 at load time)."""
+from __future__ import annotations
+
 import json
 import os
 from pathlib import Path
@@ -10,27 +12,51 @@ _SUPPORTED_TARGETS = {
     ("qcs8275", "2.48"),
 }
 
-def _path(root, name):
-    if not isinstance(name, str) or not name or "\\" in name or "\0" in name:
-        raise ValueError("Invalid model resource path")
-    relative = Path(name)
-    if relative.is_absolute() or any(x in (".", "..") for x in name.split("/")):
-        raise ValueError("Model resource traversal is forbidden")
-    value = (root / relative).resolve()
-    if value == root or root not in value.parents:
-        raise ValueError("Model resource escapes the package root")
-    return value
+_SOC_ID_MAP = {
+    "603": "qcs8550",
+    "702": "qcs8625",
+    "675": "qcs8275",
+    "676": "qcs9075",
+}
 
-def _file(path):
+
+def detect_host_soc() -> str | None:
+    try:
+        raw = Path("/sys/devices/soc0/soc_id").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not raw:
+        return None
+    return _SOC_ID_MAP.get(raw, f"soc_id_{raw}")
+
+
+def _path(root: Path, relative: str) -> Path:
+    if not isinstance(relative, str) or not relative or "\0" in relative or "\\" in relative:
+        raise ValueError("Invalid resource path")
+    p = Path(relative)
+    if p.is_absolute() or ".." in p.parts:
+        raise ValueError("Resource path escapes model directory")
+    resolved = (root / p).resolve()
+    try:
+        resolved.relative_to(root)
+    except ValueError as exc:
+        raise ValueError("Resource path escapes model directory") from exc
+    return resolved
+
+
+def _file(path: Path) -> None:
     if not path.is_file() or path.stat().st_size == 0:
         raise ValueError("Missing or empty model resource: " + str(path))
 
-def validate_model_package(directory):
+
+def validate_model_package(directory: str | os.PathLike) -> dict:
     root = Path(directory).resolve()
     manifest = _path(root, "models.json")
+    if not manifest.is_file():
+        raise ValueError("Missing models.json in " + str(root))
     if manifest.stat().st_size > 1024 * 1024:
         raise ValueError("models.json exceeds size limit")
-    doc = json.loads(manifest.read_text())
+    doc = json.loads(manifest.read_text(encoding="utf-8"))
     if type(doc.get("format_version")) is not int or doc["format_version"] != 2 or doc.get("model") != "Hy-MT2-1.8B":
         raise ValueError("Unsupported models.json format/model")
     resources = doc["resources"]
@@ -58,7 +84,10 @@ def validate_model_package(directory):
         raise ValueError("Invalid original prefix")
     if tokenizer.stat().st_size > 32 * 1024 * 1024 or embedding.stat().st_size != 989741056:
         raise ValueError("Invalid tokenizer or embedding size")
-    identities, matches, incomplete = set(), [], []
+
+    identities: set[tuple[str, str]] = set()
+    complete: dict[str, list[Path]] = {}
+    incomplete: list[str] = []
     targets = doc["targets"]
     if not isinstance(targets, list) or not 1 <= len(targets) <= 32:
         raise ValueError("Invalid model targets")
@@ -77,26 +106,37 @@ def validate_model_package(directory):
         paths = [_path(root, value) for value in shards]
         if len(set(paths + [prefix, tokenizer, embedding])) != 5 or any(folder != p.parent or p.suffix != ".aidem" for p in paths):
             raise ValueError("Duplicate resource or non-flat AIDEM graph")
-        missing = [p.relative_to(root).as_posix() for p in paths
-                   if not p.is_file() or p.stat().st_size == 0]
+        missing = [p.relative_to(root).as_posix() for p in paths if not p.is_file() or p.stat().st_size == 0]
         if missing:
             incomplete.append(f"{identity[0]}: {', '.join(missing)}")
         else:
-            matches.append(paths)
-    if not matches:
-        raise ValueError("No complete local target. Missing or empty resources: " + "; ".join(incomplete))
-    if len(matches) > 1:
-        raise ValueError("Use exactly one complete local target; found " + str(len(matches)))
+            complete[identity[0]] = paths
+
+    host_soc = detect_host_soc()
+    if not complete:
+        raise ValueError(
+            f"No complete local target (host SoC: {host_soc or 'unknown'}). Missing: " + "; ".join(incomplete)
+        )
+    if host_soc is not None:
+        if host_soc in complete:
+            return doc
+        if host_soc == "qcs8275" and "qcs8625" in complete:
+            return doc
+        raise ValueError(
+            f"No target for host SoC '{host_soc}'; found complete targets: {', '.join(sorted(complete))}"
+        )
     return doc
 
-def resolve_model_dir(model_dir=None, *, default_container=None):
+
+def resolve_model_dir(model_dir=None, *, default_container=None) -> Path:
     explicit = model_dir if model_dir is not None else os.environ.get("HY_MT2_MODELS")
     if explicit is None and default_container is None:
         raise ValueError("Installed SDK requires an explicit model package root")
     if explicit is not None and not os.fspath(explicit).strip():
         raise ValueError("Explicit model path is empty")
     base = Path(explicit if explicit is not None else default_container).expanduser().resolve()
-    if (base / "models.json").is_file(): root = base
+    if (base / "models.json").is_file():
+        root = base
     elif explicit is not None:
         raise ValueError("Explicit model root must contain models.json")
     else:

@@ -1,4 +1,8 @@
-./sdk/wheels/pandora_runtime-1.0.2-py3-none-linux_aarch64.whl
+# Core SDK and Runtime (used by openai/serve.py and direct Python SDK usage)
+./sdk/wheels/pandora_runtime-1.2.0-py3-none-linux_aarch64.whl
 ./sdk
+# OpenAI-compatible HTTP API server (inference backend for both OpenAI clients and demo/run.sh)
+./sdk/wheels/pandora_openai-0.7.0+translation-py3-none-any.whl
+# Dedicated translation Web Demo (connects to openai/serve.py over HTTP/SSE)
 Flask==3.1.3
 huggingface_hub>=1.0,<2

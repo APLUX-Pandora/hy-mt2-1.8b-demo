@@ -1,26 +1,29 @@
 # Web Demo
 
-Follow [Install](../README.md#install) for device prerequisites, the LMS precheck and Demo installation; then [download one model target](../docs/MODEL_SETUP.md). From the repository root, keep that same .venv activated (`source .venv/bin/activate`):
+Follow [Install](../README.md#install) for device prerequisites, the LMS precheck and Demo installation; then [download one model target](../docs/MODEL_SETUP.md). From the repository root, keep that same `.venv` activated (`source .venv/bin/activate`):
 
 ```bash
 bash demo/run.sh --models models --port 51106
 ```
 
-Open `http://<board-ip>:51106`, replacing `<board-ip>` with the IP address of the device running the Demo. Select source/target languages, edit text, and Translate. Output streams; Stop cancels and retains incomplete output. Copy/download exports completed or explicitly marked incomplete text. Short mode accepts up to2000 characters; long mode accepts20000 and plans independent segments against the SDK token budget. Every request and segment is independent, without conversation memory or cross-turn KV cache.
+By default, `demo/run.sh` starts the local OpenAI-compatible API server (`openai/serve.py` on `127.0.0.1:7863`) and connects the Web Demo to it, stopping both cleanly on exit (`Ctrl+C`). If a local OpenAI API server is already running (for example via `sh openai/start.sh`), `demo/run.sh` reuses it automatically or connects to a custom endpoint with `--api-base`:
 
-Language selection, translation instructions, document segmentation, HTTP jobs and UI state belong to the business layer. Both short and long translation use Chinese instructions with Chinese target-language names when the source or target is zh; other directions use English instructions and English language names. Inference uses the installed pandora_hy_mt2_1_8b.LanguageModel through the same public messages API as examples. Internal diagnostics support token budgets and statistics; they are not alternative inference paths.
+```bash
+bash demo/run.sh --api-base http://127.0.0.1:7863 --port 51106
+bash demo/run.sh --api-base https://<device-ip>:7863/v1 --api-key <key> --ca-cert run/tls/cert.pem --port 51106
+```
 
-The model serves one request at a time. Busy requests are rejected. Stop/disconnect requests cancellation; completion is only reported after a terminal event. Failed native inference requires Reload model. Shutdown stops admission, joins in-flight jobs and handlers, then closes the model.
+Open `http://<device-ip>:51106`, replacing `<device-ip>` with the IP address of the device running the Demo. Select source/target languages, edit text, and select **Translate**. Output streams over SSE; **Stop** cancels the active request and retains incomplete output. Copy/download exports completed or explicitly marked incomplete text. Short mode accepts up to 2,000 characters; long mode accepts up to 20,000 characters and splits the document into independent segments. Every request and segment is independent, without conversation memory or cross-turn KV cache.
 
---host defaults0.0.0.0; --port defaults51106; --timeout defaults120seconds per segment (long requests also have a600second total deadline). No authentication/TLS is provided; use a trusted LAN.
+Language selection, translation instructions, document segmentation, HTTP jobs and UI state belong to the Web Demo layer (`demo/server.py`, `demo/translation.py`, `demo/long_text.py`). Both short and long translation use Chinese instructions with Chinese target-language names when the source or target is `zh`; other directions use English instructions and English language names. Inference runs through the OpenAI-compatible HTTP API (`POST /v1/responses` streaming SSE, `GET /v1/models`, `GET /health`) rather than loading `LanguageModel` directly in the Web Demo process.
 
-## Recording
+The Web Demo serves one translation job at a time. Busy requests are rejected. Stop/disconnect cancels the active stream; completion is only reported after a terminal event. If the API backend becomes unavailable, use **Reload model** to reconnect once the API server is healthy. Shutdown stops admission, cancels and joins in-flight jobs, closes the API client, and stops any auto-started local API server.
 
-Recording placeholder; finished presentation media is maintained after publication.
+`--host` defaults to `0.0.0.0`; `--port` defaults to `51106`; `--timeout` defaults to `120` seconds per segment (long requests also have a `600` second total deadline); `--api-base` defaults to `http://127.0.0.1:7863`. No authentication/TLS is provided on the Web Demo port itself; use a trusted LAN.
 
 ## Languages
 
-Choose two different language codes. Source and target are both required; None/auto is unavailable in the Demo selection.
+Choose two different language codes. Source and target are both required; `auto` is unavailable in the Demo selection.
 
 | Code | Language |
 | --- | --- |
@@ -34,9 +37,8 @@ Choose two different language codes. Source and target are both required; None/a
 | ar | Arabic |
 | th | Thai |
 
-The SDK accepts text messages and translation instructions; this language selector belongs to the Demo. Translations can contain errors in names, facts or intent; review output for your use.
+The underlying model accepts text messages and translation instructions; this language selector belongs to the Web Demo. Translations can contain errors in names, facts or intent; review output for your use.
 
-## Generation defaults and Demo preset
+## Generation preset
 
-The examples explicitly pass this Demo's translation preset. Omitted sampling options use the loaded model package defaults. The SDK defaults to a 256-token output limit. The Demo uses an explicit 4096-token ceiling to preserve its EOS/context-bounded behavior; the total context and input limits still apply.
-Python examples pass the confirmed values as individual keyword arguments; Web maps each application setting to its named SDK parameter; C examples explicitly set the same six JSON fields. Omitted or null C sampling fields use the model package defaults for each request. A top-k of zero disables candidate count filtering. Request token limits report length. Existing C struct sizes and function signatures are unchanged.
+The Web Demo explicitly sends this Demo's recommended translation sampling preset (`temperature=0.7`, `top_p=0.6`, `top_k=20`, `repetition_penalty=1.05`) on every `POST /v1/responses` request, with `store=false` and `stream=true`.

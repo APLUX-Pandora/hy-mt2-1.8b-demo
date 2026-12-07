@@ -1,4 +1,4 @@
-"""Local-board translation application. One model, one active request."""
+"""Local-board translation Web application backed by the OpenAI-compatible HTTP API."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -12,9 +12,7 @@ import threading
 import time
 import uuid
 from flask import Flask, Response, jsonify, request, send_from_directory
-from pandora_hy_mt2_1_8b._native import resolve_model_dir
-from pandora_hy_mt2_1_8b._native import TranslationError
-from translation import Translator
+from translation import DEFAULT_API_BASE, Translator, TranslationError
 from long_text import translate_document
 
 ROOT = Path(__file__).resolve().parent
@@ -44,9 +42,8 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
                         "long_timeout": max(timeout, 600), "max_characters": 2000, "samples": samples,
                         "max_long_characters": 20000, "long_samples": json.loads((ROOT / "long_samples.json").read_text())})
 
-    def replace_model():
+    def replace_client():
         nonlocal translator, info
-        # Keep ownership on a close failure; never create a second native owner.
         if translator is not None:
             translator.close()
             translator = None
@@ -61,7 +58,7 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
         if stopping.is_set():
             return jsonify(error="Service is stopping"), 503
         if factory is None:
-            return jsonify(error="Model reload is unavailable; restart the service"), 503
+            return jsonify(error="Backend reconnection is unavailable; restart the service"), 503
         if not busy.acquire(blocking=False):
             return jsonify(error="Wait for the current translation or reload to finish"), 409
         try:
@@ -69,17 +66,15 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
                 return jsonify(error="Service is stopping"), 503
             model_state = "reloading"
             if lifecycle is None:
-                # Reuse one lifecycle thread instead of retaining a new native allocator
-                # arena for each short-lived HTTP request thread.
-                lifecycle = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-lifecycle")
-            lifecycle.submit(replace_model).result()
+                lifecycle = ThreadPoolExecutor(max_workers=1, thread_name_prefix="api-client-lifecycle")
+            lifecycle.submit(replace_client).result()
             model_state = "ready"
             return jsonify(ok=True, model_state=model_state)
         except Exception:
             model_state = "failed"
-            app.logger.error("Model reload failed")
-            app.logger.debug("Model reload diagnostic", exc_info=True)
-            return jsonify(error="Model reload failed. Check device resources, then reload again or restart the service.", model_state=model_state), 503
+            app.logger.error("API backend reconnection failed")
+            app.logger.debug("API backend reconnection diagnostic", exc_info=True)
+            return jsonify(error="Cannot reconnect to the translation API. Check the OpenAI API server, then reload again or restart the service.", model_state=model_state), 503
         finally:
             busy.release()
 
@@ -145,8 +140,6 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
                     result = translate_document(translator, text, source, target,
                         lambda kind, value: job["events"].put((kind, value)), job["cancel"], before_segment)
                 else:
-                    if translator.count_prompt_tokens(text, source, target) > 2048:
-                        raise TranslationError(-1, "Short text exceeds the 2048 prompt-token budget; use Long text")
                     result = translator.translate(text, source, target,
                         on_chunk=lambda chunk: job["events"].put(("delta", {"text": chunk})))
                 if result["cancelled"]:
@@ -251,7 +244,7 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
 
 
 def serve(factory, host, port, timeout=120, level="WARNING"):
-    """Stop admission, join handlers and jobs, then release the native owner."""
+    """Stop admission, join handlers and jobs, then close the API client."""
     from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 
     class RequestHandler(WSGIRequestHandler):
@@ -287,7 +280,6 @@ def serve(factory, host, port, timeout=120, level="WARNING"):
         try:
             engine = factory()
         finally:
-            # A pending signal may run only after the returned native handle has an owner.
             signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         if stop_requested:
             return
@@ -322,8 +314,24 @@ def serve(factory, host, port, timeout=120, level="WARNING"):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--models", "--model-dir", dest="model_dir", help="Package root; default: HY_MT2_MODELS or the unique package in this checkout's models/")
+    parser = argparse.ArgumentParser(
+        description="Run the Hy-MT2-1.8B translation Web Demo backed by an OpenAI-compatible HTTP API."
+    )
+    parser.add_argument(
+        "--api-base",
+        default=os.environ.get("OPENAI_BASE_URL") or DEFAULT_API_BASE,
+        help=f"Base URL of the OpenAI-compatible API server (default: OPENAI_BASE_URL or {DEFAULT_API_BASE}).",
+    )
+    parser.add_argument(
+        "--api-key",
+        default=os.environ.get("OPENAI_API_KEY"),
+        help="Optional API key sent as a Bearer token (default: OPENAI_API_KEY if set).",
+    )
+    parser.add_argument(
+        "--ca-cert",
+        default=os.environ.get("SSL_CERT_FILE"),
+        help="Optional PEM CA certificate path for HTTPS API servers (default: SSL_CERT_FILE if set).",
+    )
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=51106)
     parser.add_argument("--timeout", type=float, default=120)
@@ -334,8 +342,20 @@ if __name__ == "__main__":
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
         parser.error("HY_MT2_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
     try:
-        model_dir = resolve_model_dir(args.model_dir, default_container=ROOT.parent / "models")
-        print(f"Model package: {model_dir}", file=sys.stderr)
-        serve(lambda: Translator(model_dir, max_input_tokens=2048), args.host, args.port, args.timeout, level)
+        print(f"OpenAI API backend: {args.api_base}", file=sys.stderr)
+        serve(
+            lambda: Translator(
+                args.api_base,
+                api_key=args.api_key,
+                ca_cert=args.ca_cert,
+                request_timeout=args.timeout,
+            ),
+            args.host,
+            args.port,
+            args.timeout,
+            level,
+        )
     except TranslationError as exc:
-        parser.exit(1, f"Model setup failed (code {exc.code}): {exc}\n")
+        parser.exit(1, f"API backend setup failed (code {exc.code}): {exc}\n")
+    except (ValueError, OSError) as exc:
+        parser.exit(1, f"API backend setup failed: {exc}\n")

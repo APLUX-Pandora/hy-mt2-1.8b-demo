@@ -22,6 +22,9 @@ A six-core QCS8550 uses CPU 3, 4, 5 (`0x38`).
 | Option | Values |
 | --- | --- |
 | `CpuOptions.affinity` | `"default"`, or a nonempty list of CPU IDs such as `[1, 2, 3]`. The CPUs must exist, be online and be allowed for the process. |
+| `CpuOptions.audio_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host audio preprocessing. |
+| `CpuOptions.video_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host video preprocessing. |
+| `CpuOptions.vision_affinity` | Optional (`None` or `"default"` inherits `affinity`), or a nonempty list of CPU IDs for host vision/image preprocessing. |
 | `QnnOptions.performance_mode` | One of the performance modes below. |
 | `QnnOptions.priority` | `"low"`, `"normal"`, `"normal_high"` or `"high"`. |
 | `QnnOptions.device_id` | An NPU device ID available on the target, for example `1` for the second NPU on QCS9075. |
@@ -44,6 +47,7 @@ The modes are listed from highest performance to lowest power. The SDK applies t
 | Option | Supported values |
 | --- | --- |
 | CPU affinity | All values above |
+| Audio / video / vision affinity | Validated by `Runtime` on creation; unused by this text-only translation SDK (defaults inherit `affinity`). |
 | Performance mode | All listed modes except `system_settings`, which raises an unsupported-mode error when loading the model. |
 | Priority | All values above |
 | NPU device | All values available on the target |
@@ -69,6 +73,9 @@ with Runtime(cpu=CpuOptions(affinity="default"),
 | `soc_id` | Detected SoC ID, or `None` |
 | `cpu_affinity` | Requested affinity |
 | `cpu_mask` | Submitted CPU mask, such as `"0xe0"` |
+| `audio_cpu_affinity`, `audio_cpu_mask` | Audio preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
+| `video_cpu_affinity`, `video_cpu_mask` | Video preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
+| `vision_cpu_affinity`, `vision_cpu_mask` | Vision/image preprocessing affinity and resolved CPU mask (equals `cpu_mask` when `"default"`) |
 | `performance_mode`, `priority`, `device_id` | Submitted QNN settings |
 | `rpc_control_latency_us`, `rpc_polling_time_us` | Submitted RPC settings |
 

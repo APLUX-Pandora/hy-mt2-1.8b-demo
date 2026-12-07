@@ -1,7 +1,8 @@
-"""Document segmentation; translation.py builds instructions and the SDK adds chat markers."""
+"""Document segmentation; translation.py builds instructions and calls the OpenAI API."""
 import re
 import time
-from pandora_hy_mt2_1_8b._native import TranslationError
+
+from translation import TranslationError
 
 
 def split_once(text, limit):
@@ -27,10 +28,12 @@ def segments(text, limit=1500):
 
 
 def plan_document(translator, text, source, target, cancel):
-    """Resolve every exact prompt budget before emitting the fixed segment total."""
+    """Resolve initial segment sizes against usable context (leaving room for translation output)."""
     pending = segments(text)
     planned = []
-    budget = min(2048, translator.info["max_input_tokens"])
+    # Leave roughly half of the usable context for the translated output of each segment.
+    usable = translator.info.get("context_usable_tokens", 8160)
+    budget = max(512, usable // 2)
     while pending and not cancel.is_set():
         piece = pending.pop(0)
         if piece.strip() and translator.count_prompt_tokens(piece.strip(), source, target) > budget:
@@ -51,7 +54,7 @@ def translate_document(translator, text, source, target, emit, cancel, before_se
     output = []
     source_offset = 0
     first_ms = None
-    stats = {"generation_ms": 0, "generated_tokens": 0, "prompt_tokens": 0}
+    stats = {"generation_ms": 0.0, "generated_tokens": 0, "prompt_tokens": 0}
     weighted_decode_rate = 0.0
     finish_reason = "stop"
 
@@ -88,10 +91,18 @@ def translate_document(translator, text, source, target, emit, cancel, before_se
             emitted = True
             delta(chunk)
 
-        result = translator.translate(piece.strip(), source, target, on_chunk=chunk_delta)
+        try:
+            result = translator.translate(piece.strip(), source, target, on_chunk=chunk_delta)
+        except TranslationError as exc:
+            if exc.api_code == "context_length_exceeded" and not emitted and len(piece.strip()) > 1:
+                source_offset = source_start
+                left, right = split_once(piece, max(1, len(piece) // 2))
+                pending[:0] = [left, right]
+                total += 1
+                continue
+            raise
         for key in stats:
             stats[key] += result["stats"][key]
-        # Preserve the backend decode rate: its first generated token belongs to prefill.
         weighted_decode_rate += result["stats"]["tokens_per_second"] * result["stats"]["generation_ms"]
         if result["cancelled"]:
             cancel.set()
@@ -108,7 +119,12 @@ def translate_document(translator, text, source, target, emit, cancel, before_se
     stats["tokens_per_second"] = weighted_decode_rate / stats["generation_ms"] if stats["generation_ms"] else 0
     if cancel.is_set() and finish_reason == "stop":
         finish_reason = "cancelled"
-    return {"text": "".join(output), "cancelled": finish_reason == "cancelled",
-            "finish_reason": finish_reason, "stats": stats,
-            "completed_segments": completed, "total_segments": total,
-            "elapsed_ms": (time.monotonic() - started) * 1000}
+    return {
+        "text": "".join(output),
+        "cancelled": finish_reason == "cancelled",
+        "finish_reason": finish_reason,
+        "stats": stats,
+        "completed_segments": completed,
+        "total_segments": total,
+        "elapsed_ms": (time.monotonic() - started) * 1000,
+    }
