@@ -43,11 +43,13 @@ Each example mirrors the [SDK example](../examples/README.md) of the same name. 
 
 | Example | What it does |
 | --- | --- |
-| [python/translate_with_chinese.py](examples/python/translate_with_chinese.py) | Chinese-English and English-Chinese streaming translation |
+| [python/translate_with_chinese.py](examples/python/translate_with_chinese.py) | Chinese-English and English-Chinese streaming translation using the Chinese instruction template |
 | [python/translate_without_chinese.py](examples/python/translate_without_chinese.py) | English-French streaming translation using the English instruction template |
 | [python/concurrent_translate.py](examples/python/concurrent_translate.py) | Four concurrent translation requests against a `--max-concurrency 4` server |
 | [python/async_init.py](examples/python/async_init.py) | Non-streaming request against a server started with `--async-init` |
 | [curl/translate.sh](examples/curl/translate.sh) | Single-turn translation with `curl` |
+
+Prompt templates follow the same rule as the [Python SDK](../README.md#4-python-usage): use the Chinese template with a Chinese `target_language` name (such as `英语`) when either language is Chinese (`translate_with_chinese.py`), and the English template with an English `target_language` name (such as `French`) when translating between non-Chinese languages (`translate_without_chinese.py`). See [Translation language names](../sdk/PYTHON_API.md#translation-language-values) for all supported language names.
 
 The C example (`examples/c/translate.c`) calls the native C ABI directly and has no HTTP counterpart.
 

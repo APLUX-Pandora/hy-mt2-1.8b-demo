@@ -158,16 +158,20 @@ source .venv/bin/activate
 pip install -r openai/requirements.txt
 ```
 
-Then call `http://localhost:7863/v1/chat/completions` or `/v1/responses` from any OpenAI client:
+Then call `http://localhost:7863/v1/chat/completions` or `/v1/responses` from any OpenAI client.
+
+**Chinese-related translation — use this template when either language is Chinese.**
+Fill `target_language` with a Chinese name from the language table, such as `英语`.
 
 ```python
 from openai import OpenAI
 
 client = OpenAI(base_url="http://localhost:7863/v1", api_key="local")
+target_language = "英语"
+source_text = "会议明天上午九点半开始，请提前十分钟到达。"
 prompt = (
-    "将以下文本翻译为英语，"
-    "注意只需要输出翻译后的结果，不要额外解释：\n\n"
-    "会议明天上午九点半开始，请提前十分钟到达。"
+    f"将以下文本翻译为{target_language}，"
+    f"注意只需要输出翻译后的结果，不要额外解释：\n\n{source_text}"
 )
 reply = client.chat.completions.create(
     model="Hy-MT2-1.8B",
@@ -178,6 +182,32 @@ reply = client.chat.completions.create(
 )
 print(reply.choices[0].message.content)
 ```
+
+**Translation between non-Chinese languages — use the English template.**
+Fill `target_language` with an English name from the language table, such as `French`.
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://localhost:7863/v1", api_key="local")
+target_language = "French"
+source_text = "The meeting starts at nine thirty tomorrow morning. Please arrive ten minutes early."
+prompt = (
+    f"Translate the following text into {target_language}. "
+    "Note that you should only output the translated result "
+    f"without any additional explanation:\n\n{source_text}"
+)
+reply = client.chat.completions.create(
+    model="Hy-MT2-1.8B",
+    messages=[{"role": "user", "content": prompt}],
+    temperature=0.7,
+    top_p=0.6,
+    extra_body={"top_k": 20, "repetition_penalty": 1.05},
+)
+print(reply.choices[0].message.content)
+```
+
+[Translation language names](sdk/PYTHON_API.md#translation-language-values) are used in the prompts.
 
 See the [OpenAI API guide](openai/README.md) and [HTTP API reference](openai/HTTP_API.md) for all options, examples, and stateless translation limits.
 
