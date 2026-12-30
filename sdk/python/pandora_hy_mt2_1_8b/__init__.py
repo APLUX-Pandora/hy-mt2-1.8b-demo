@@ -1,4 +1,4 @@
-"""Pandora Hy-MT2-1.8B: stateless single-turn text translation SDK (LM v2)."""
+"""Pandora Hy-MT2-1.8B: stateless single-turn text translation SDK (PNPU)."""
 from ._generation import (
     AuthorizationError,
     BackendError,
@@ -15,7 +15,7 @@ from ._generation import (
     UnsupportedFeatureError,
 )
 from ._native import LanguageModel
-from ._runtime import CpuOptions, QnnOptions, Runtime, RuntimeNativeError
+from ._runtime import CpuOptions, PnpuOptions, Runtime, RuntimeNativeError
 
 __version__ = "2.0.0"
 
@@ -36,6 +36,6 @@ __all__ = [
     "InternalError",
     "Runtime",
     "CpuOptions",
-    "QnnOptions",
+    "PnpuOptions",
     "RuntimeNativeError",
 ]

@@ -1,11 +1,16 @@
 {
   "filename": "libhy_mt2.so",
-  "sha256": "ff80ad278f50aee2e7d672709a7f185f50df205718887f485137d71f2c429cba",
+  "sha256": "3c7828c1e745b0617269e59fe56edfecabbb10e5583b168fcdccd0d5ba7326bc",
+  "pnpu_backend_files": {
+    "libggml-htp-v73.so": "c240fae9c980f0e7411f5276653a73a0ba0a50a7df9ab377c3e37700e49473d9",
+    "libggml-htp-v75.so": "92cc054b851ed97aed91b0ac732d9b95803d5dc44597f1b87622478a11a80c9d",
+    "libggml-htp-v79.so": "7c98881d78005fbad01b5586dd6a4a1337648b1946e68c9191ea0474b493c3cc",
+    "libggml-htp-v81.so": "8a20ed63624f01384efca100d0b9c2cb0af815d2d884f5fd2e2bc56290142680",
+    "libggml-htp-v85.so": "cd9529aeb8d986d7bcb3dab007b7a7481cdd35615f6d5f05db8f1f7e378145c7"
+  },
   "sdk_version": "2.0.0",
   "channel": "candidate",
-  "runtime_abi": 5,
-  "qnn_runtime_manifest_sha256": "8c6592694458f9fd6820d90b39f4b9036d47025d9e4fe1588a64bab239e9f691",
-  "qnn_runtime_module": "edf0f86ecb0643d80b152c03aac03d65ceaca644",
-  "model_format_module": "eb762845ba70a9f5c0b615c273a4091ed53c5102",
-  "source_revision": "58ad2f356512529543e670118c83960690aeb974"
+  "runtime_abi": 7,
+  "runtime_module": "55629dbca8317c66312697a015d70fbe505eb59a",
+  "source_revision": "a4a9d65a0a0a29b039d122906f5c78d17ae77f0d"
 }

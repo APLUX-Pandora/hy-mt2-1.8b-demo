@@ -150,6 +150,7 @@ def build_request_payload(
     presence_penalty: float | None = None,
     frequency_penalty: float | None = None,
     seed: int | None = None,
+    prefill_error_threshold: int | None = None,
     thinking: bool = False,
     return_audio: bool = False,
     past_key_values: Any = None,
@@ -211,6 +212,10 @@ def build_request_payload(
         if type(seed) is not int:
             raise InputError("seed must be an integer")
         payload["seed"] = seed
+    if prefill_error_threshold is not None:
+        if type(prefill_error_threshold) is not int or not (0 <= prefill_error_threshold <= 99):
+            raise InputError("prefill_error_threshold must be an integer in 0..99")
+        payload["prefill_error_threshold"] = prefill_error_threshold
 
     has_sampling_knob = any(k in payload for k in ("temperature", "top_p", "top_k"))
     if has_sampling_knob and payload.get("do_sample") is not True:

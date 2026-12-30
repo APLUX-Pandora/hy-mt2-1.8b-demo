@@ -1,4 +1,4 @@
-"""Local-board translation Web application backed by the OpenAI-compatible HTTP API."""
+"""Local-board translation Web application calling pandora_hy_mt2_1_8b.LanguageModel directly."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
@@ -12,7 +12,7 @@ import threading
 import time
 import uuid
 from flask import Flask, Response, jsonify, request, send_from_directory
-from translation import DEFAULT_API_BASE, Translator, TranslationError
+from translation import Translator, TranslationError
 from long_text import translate_document
 
 ROOT = Path(__file__).resolve().parent
@@ -58,7 +58,7 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
         if stopping.is_set():
             return jsonify(error="Service is stopping"), 503
         if factory is None:
-            return jsonify(error="Backend reconnection is unavailable; restart the service"), 503
+            return jsonify(error="Model reload is unavailable; restart the service"), 503
         if not busy.acquire(blocking=False):
             return jsonify(error="Wait for the current translation or reload to finish"), 409
         try:
@@ -66,15 +66,15 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
                 return jsonify(error="Service is stopping"), 503
             model_state = "reloading"
             if lifecycle is None:
-                lifecycle = ThreadPoolExecutor(max_workers=1, thread_name_prefix="api-client-lifecycle")
+                lifecycle = ThreadPoolExecutor(max_workers=1, thread_name_prefix="model-lifecycle")
             lifecycle.submit(replace_client).result()
             model_state = "ready"
             return jsonify(ok=True, model_state=model_state)
         except Exception:
             model_state = "failed"
-            app.logger.error("API backend reconnection failed")
-            app.logger.debug("API backend reconnection diagnostic", exc_info=True)
-            return jsonify(error="Cannot reconnect to the translation API. Check the OpenAI API server, then reload again or restart the service.", model_state=model_state), 503
+            app.logger.error("Model reload failed")
+            app.logger.debug("Model reload diagnostic", exc_info=True)
+            return jsonify(error="Cannot reload the model. Check the model file and license, then reload again or restart the service.", model_state=model_state), 503
         finally:
             busy.release()
 
@@ -171,7 +171,6 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
             job = jobs.get(identifier)
         if job is None:
             return jsonify(error="Translation not found"), 404
-        # Each stream has one consumer. Reconnection must not consume another stream's events.
         with jobs_lock:
             if job.get("subscribed"):
                 return jsonify(error="Translation stream already opened"), 409
@@ -244,7 +243,7 @@ def make_app(translator, timeout=120, stopping=None, factory=None):
 
 
 def serve(factory, host, port, timeout=120, level="WARNING"):
-    """Stop admission, join handlers and jobs, then close the API client."""
+    """Stop admission, join handlers and jobs, then close the model."""
     from werkzeug.serving import ThreadedWSGIServer, WSGIRequestHandler
 
     class RequestHandler(WSGIRequestHandler):
@@ -313,42 +312,57 @@ def serve(factory, host, port, timeout=120, level="WARNING"):
                 signal.signal(sig, handler)
 
 
+def _parse_context_length(raw: str) -> int | str:
+    if raw == "auto":
+        return "auto"
+    try:
+        val = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("context_length must be 'auto' or an integer >= 512") from exc
+    if val < 512:
+        raise argparse.ArgumentTypeError("context_length must be 'auto' or an integer >= 512")
+    return val
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="Run the Hy-MT2-1.8B translation Web Demo backed by an OpenAI-compatible HTTP API."
+        description="Run the Hy-MT2-1.8B translation Web Demo directly on the Python SDK."
     )
     parser.add_argument(
-        "--api-base",
-        default=os.environ.get("OPENAI_BASE_URL") or DEFAULT_API_BASE,
-        help=f"Base URL of the OpenAI-compatible API server (default: OPENAI_BASE_URL or {DEFAULT_API_BASE}).",
+        "--model-file",
+        required=True,
+        help="Path to the encrypted .pnpu model file (e.g. models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu).",
     )
-    parser.add_argument(
-        "--api-key",
-        default=os.environ.get("OPENAI_API_KEY"),
-        help="Optional API key sent as a Bearer token (default: OPENAI_API_KEY if set).",
-    )
-    parser.add_argument(
-        "--ca-cert",
-        default=os.environ.get("SSL_CERT_FILE"),
-        help="Optional PEM CA certificate path for HTTPS API servers (default: SSL_CERT_FILE if set).",
-    )
+    parser.add_argument("--context-length", type=_parse_context_length, default="auto")
+    parser.add_argument("--kv-cache-type", choices=("auto", "q8_0", "f16"), default="auto")
+    parser.add_argument("--max-concurrency", type=int, default=1)
+    parser.add_argument("--load-threads", type=int, default=3)
+    async_group = parser.add_mutually_exclusive_group()
+    async_group.add_argument("--async-init", dest="async_init", action="store_true", default=True)
+    async_group.add_argument("--no-async-init", dest="async_init", action="store_false")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=51106)
     parser.add_argument("--timeout", type=float, default=120)
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error("timeout must be positive")
+    if args.max_concurrency <= 0:
+        parser.error("max_concurrency must be positive")
+    if args.load_threads <= 0:
+        parser.error("load_threads must be positive")
     level = os.environ.get("HY_MT2_LOG_LEVEL", "WARNING").upper()
     if level not in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"):
         parser.error("HY_MT2_LOG_LEVEL must be DEBUG, INFO, WARNING, ERROR or CRITICAL")
     try:
-        print(f"OpenAI API backend: {args.api_base}", file=sys.stderr)
+        print(f"Loading Hy-MT2-1.8B PNPU model: {args.model_file}", file=sys.stderr)
         serve(
             lambda: Translator(
-                args.api_base,
-                api_key=args.api_key,
-                ca_cert=args.ca_cert,
-                request_timeout=args.timeout,
+                args.model_file,
+                context_length=args.context_length,
+                kv_cache_type=args.kv_cache_type,
+                max_concurrency=args.max_concurrency,
+                async_init=args.async_init,
+                load_threads=args.load_threads,
             ),
             args.host,
             args.port,
@@ -356,6 +370,6 @@ if __name__ == "__main__":
             level,
         )
     except TranslationError as exc:
-        parser.exit(1, f"API backend setup failed (code {exc.code}): {exc}\n")
+        parser.exit(1, f"Model setup failed (code {exc.code}): {exc}\n")
     except (ValueError, OSError) as exc:
-        parser.exit(1, f"API backend setup failed: {exc}\n")
+        parser.exit(1, f"Model setup failed: {exc}\n")

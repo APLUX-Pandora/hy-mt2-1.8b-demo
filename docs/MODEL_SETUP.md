@@ -4,39 +4,34 @@
 
 - A compatible Linux device with Aidlux LMS (`sudo lms check` returns true), drivers, DSP firmware and BSP/FastRPC support.
 - Python 3.10–3.12 in the Demo environment (see [Install](../README.md#1-install)).
-- The SDK includes its QNN runtime libraries. Do not install QNN separately or set QNN paths.
+- The SDK includes its PNPU runtime and Hexagon HTP DSP skels.
 
 See [device prerequisites](../sdk/environment.md) for system libraries.
 
 ## Targets
 
-Pick the folder for your device's SoC:
+One encrypted `.pnpu` package works across all supported Qualcomm SoCs below (QCS6490 is not supported by PNPU):
 
 | SoC | Target folder |
 | --- | --- |
-| QCS8550 | `qcs8550_qnn248` |
-| QCS9075 / IQ9 | `qcs9075_qnn248` |
-| QCS8625 | `qcs8625_qnn248` |
-| QCS8275 / IQ8 | `qcs8275_qnn248` |
+| QCS8550 | `targets/pnpu` |
+| QCS9075 / IQ9 | `targets/pnpu` |
+| QCS8625 | `targets/pnpu` |
+| QCS8275 / IQ8 | `targets/pnpu` |
 
 ## Download
 
-Replace `<target-folder>` with a folder from the table.
-
-From the Demo root, in the activated environment, download the shared resources once and then one target:
+From the Demo root, in the activated environment, download the encrypted `.pnpu` model file from Hugging Face (`hf auth login` first if the repository is private):
 
 ```bash
-hf download APLUX-Pandora/Hy-MT2-1.8B --local-dir models --exclude "targets/*" --exclude "media/*" --exclude README.md --exclude .gitattributes
-hf download APLUX-Pandora/Hy-MT2-1.8B --local-dir models --include "targets/<target-folder>/*"
+hf download APLUX-Pandora/Hy-MT2-1.8B --local-dir models --include "targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu"
 ```
 
-Run `hf auth login` first if the repository is private. Keep one target per model folder: to switch devices, move the old `targets/` folder out or download into a new folder.
+Available variants in `APLUX-Pandora/Hy-MT2-1.8B`:
 
-Verify the downloaded model package before use:
-
-```bash
-python demo/prepare_models.py models
-```
+| File | Quantization | Supported SoCs | Notes |
+| --- | --- | --- | --- |
+| `targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu` | Q4_K_M | QCS8550, QCS8625, QCS8275, QCS9075 | Recommended default variant |
 
 ## Folder layout
 
@@ -45,26 +40,20 @@ After the download, `models/` in a Demo clone looks like this:
 ```text
 models/
 ├── README.md                      # included in the Demo checkout
-├── models.json
-├── SHA256SUMS
-├── tokenizer.json
-├── NOTICE
-├── LICENSES/Apache-2.0.txt
-├── prefix/kv-cache.primary.qnn-htp
-├── embedding/embedding.f32.bin
-└── targets/qcs8625_qnn248/
-    ├── hy-mt2-1.8b_qnn248_qcs8625_cl8192_1_of_2.serialized.bin.aidem
-    └── hy-mt2-1.8b_qnn248_qcs8625_cl8192_2_of_2.serialized.bin.aidem
+└── targets/pnpu/
+    └── HY-MT2-1.8B-Q4_K_M.pnpu
 ```
 
-The SDK reads `models.json`, checks that the shared resources and one complete target are present, and reports what is missing. `hf download` verifies each large file's checksum.
+Pass the `.pnpu` file path explicitly to the Python SDK (`LanguageModel.from_pretrained("models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu")`), C ABI (`hy_mt2_model_open`), or Web Demo (`--model-file`).
 
-The SDK reads the standalone tokenizer from the model directory and the Genie dialog and HTP configuration from the encrypted model package. The package also includes a tokenizer for AidGen. The manifest records the chat template opening in `chat_template.bos` and the cache path and covered token IDs in `resources.prefix`. The SDK renders the full template and rejects a mismatch before inference.
+## PNPU backend
+
+The PNPU backend loads encrypted `.pnpu` packages verified at load time with live Aidlux LMS authorization. Plaintext, unencrypted, downgraded, or tampered model files are rejected.
 
 ## Troubleshooting
 
 | Message or symptom | What to do |
 | --- | --- |
-| LMS check returns false | Activate the device before loading the model. |
-| No complete target | Download the target listed for your SoC and run the package check again. |
-| Multiple complete targets | Keep only the target for the current device in the model folder. |
+| LMS check returns false | Activate the device with Aidlux LMS before loading the model. |
+| PNPU model file not found | Verify the `--model-file` path matches the downloaded `.pnpu` file under `models/targets/pnpu/`. |
+| Plaintext or invalid `.pnpu` rejected | Download the official encrypted `.pnpu` file from `APLUX-Pandora/Hy-MT2-1.8B`. |

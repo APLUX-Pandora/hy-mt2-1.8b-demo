@@ -1,4 +1,4 @@
-"""Document segmentation; translation.py builds instructions and calls the OpenAI API."""
+"""Document segmentation (2000-char natural boundaries + dynamic token budget)."""
 import re
 import time
 
@@ -17,7 +17,7 @@ def split_once(text, limit):
     return text[:limit], text[limit:]
 
 
-def segments(text, limit=1500):
+def segments(text, limit=2000):
     result = []
     while len(text) > limit:
         left, text = split_once(text, limit)
@@ -28,11 +28,10 @@ def segments(text, limit=1500):
 
 
 def plan_document(translator, text, source, target, cancel):
-    """Resolve initial segment sizes against usable context (leaving room for translation output)."""
-    pending = segments(text)
+    """Resolve initial segment sizes against dynamic usable context (leaving room for translation output)."""
+    pending = segments(text, limit=2000)
     planned = []
-    # Leave roughly half of the usable context for the translated output of each segment.
-    usable = translator.info.get("context_usable_tokens", 8160)
+    usable = translator.info.get("context_usable_tokens", 8190)
     budget = max(512, usable // 2)
     while pending and not cancel.is_set():
         piece = pending.pop(0)

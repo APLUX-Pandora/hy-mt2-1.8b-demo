@@ -1,16 +1,16 @@
 # Hy-MT2-1.8B SDK
 
-Load a local Hy-MT2-1.8B model and translate text from Python or C.
+Load a local encrypted Hy-MT2-1.8B `.pnpu` model and translate text from Python or C.
 
 ## What's included
 
-The Python package path is relative to the installed environment. `SHA256SUMS` covers the bundled native library, QNN runtime files and shared Runtime interfaces.
+The Python package path is relative to the installed environment. `SHA256SUMS` covers the bundled native library, DSP skels, and shared Runtime interfaces.
 
 | Path | Content |
 | --- | --- |
 | `pandora_hy_mt2_1_8b/` | Python package (`from pandora_hy_mt2_1_8b import LanguageModel`) |
-| `include/` | C header |
-| `lib/` | Prebuilt native library with its QNN runtime |
+| `include/` | C headers (`hy_mt2.h`, `pandora_runtime.h`) |
+| `lib/` | Prebuilt native library (`libhy_mt2.so`) and `lib/pnpu/` DSP skels |
 | `SHA256SUMS` | Checksums of the shipped files |
 
 ## Install
@@ -26,12 +26,14 @@ The device must pass `sudo lms check`. The SDK does not install LMS or drivers a
 
 ## Usage
 
-After [model setup](../docs/MODEL_SETUP.md), run from the Demo root in the same environment.
+Omitting sampling parameters defaults to greedy decoding (`do_sample=False`, `max_new_tokens=None`). Recommended sampling profile (from `models.json`):
+
+| Mode | `do_sample` | `temperature` | `top_p` | `top_k` | `repetition_penalty` |
+| --- | --- | --- | --- | --- | --- |
+| Translation | `True` | `0.7` | `0.6` | `20` | `1.05` |
 
 **Chinese-related translation — use this template when either language is Chinese.**
-Fill `target_language` with a Chinese name from the language table, such as `英语`.
-
-The SDK defaults to greedy decoding (`do_sample=False`) with `max_new_tokens=None` (bounded by EOS or the remaining usable context out of 8,160 tokens). The examples below pass this Demo's recommended translation sampling preset explicitly. Pass `max_concurrency=K` for concurrent requests and `async_init=True` for faster multi-shard loading.
+Fill `target_language` with a Chinese name from the [language table](PYTHON_API.md#translation-language-values), such as `英语`.
 
 ```python
 from pandora_hy_mt2_1_8b import LanguageModel
@@ -42,11 +44,10 @@ prompt = (
     f"将以下文本翻译为{target_language}，"
     f"注意只需要输出翻译后的结果，不要额外解释：\n\n{source_text}"
 )
-messages = [{"role": "user", "content": prompt}]
 
-with LanguageModel.from_pretrained("models") as model:
+with LanguageModel.from_pretrained("models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu") as model:
     result = model.generate(
-        messages,
+        [{"role": "user", "content": prompt}],
         do_sample=True,
         temperature=0.7,
         top_p=0.6,
@@ -56,8 +57,8 @@ with LanguageModel.from_pretrained("models") as model:
     print(result.text)
 ```
 
-**Translation between non-Chinese languages — use the English template.**
-Fill `target_language` with an English name from the language table, such as `French`.
+**Translation between non-Chinese languages — use this English template.**
+Fill `target_language` with an English name from the [language table](PYTHON_API.md#translation-language-values), such as `French`.
 
 ```python
 from pandora_hy_mt2_1_8b import LanguageModel
@@ -69,11 +70,10 @@ prompt = (
     "Note that you should only output the translated result "
     f"without any additional explanation:\n\n{source_text}"
 )
-messages = [{"role": "user", "content": prompt}]
 
-with LanguageModel.from_pretrained("models") as model:
+with LanguageModel.from_pretrained("models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu") as model:
     result = model.generate(
-        messages,
+        [{"role": "user", "content": prompt}],
         do_sample=True,
         temperature=0.7,
         top_p=0.6,

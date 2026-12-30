@@ -6,7 +6,7 @@
 
 int main(int argc, char **argv) {
     if (argc != 2) {
-        fprintf(stderr, "Usage: %s MODEL_DIR\n", argv[0]);
+        fprintf(stderr, "Usage: %s MODEL_FILE.pnpu\n", argv[0]);
         return 2;
     }
 
@@ -34,7 +34,6 @@ int main(int argc, char **argv) {
     char *event_json = NULL;
     int exit_code = 0;
     while ((st = hy_mt2_stream_next_json(stream, &event_json)) == HY_MT2_OK && event_json != NULL) {
-        /* Print final event JSON or extract delta; for a minimal C example print the final JSON line. */
         if (strstr(event_json, "\"final\":true") != NULL) {
             printf("%s\n", event_json);
         }

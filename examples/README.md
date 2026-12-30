@@ -1,16 +1,16 @@
 # Examples
 
+Runnable Python examples for the Hy-MT2-1.8B pure-PNPU SDK. Every example explicitly passes the Demo's recommended translation sampling preset (`do_sample=True`, `temperature=0.7`, `top_p=0.6`, `top_k=20`, `repetition_penalty=1.05`).
+
 ## Overview
 
-| Example | What it shows |
-| --- | --- |
-| [python/translate_with_chinese.py](python/translate_with_chinese.py) | Chinese-English and English-Chinese streaming translation using the Chinese instruction template |
-| [python/translate_without_chinese.py](python/translate_without_chinese.py) | English-French streaming translation using the English instruction template |
-| [python/concurrent_translate.py](python/concurrent_translate.py) | Four concurrent streaming translations on a single `LanguageModel(..., max_concurrency=4)` instance |
-| [python/async_init.py](python/async_init.py) | Accelerated multi-shard loading with `async_init=True` |
-| [c/translate.c](c/translate.c) | Opening a model and streaming a translation through the C ABI |
-
-For HTTP / OpenAI client examples, see [openai/README.md](../openai/README.md).
+| Example | Language | What it shows |
+| --- | --- | --- |
+| [translate_with_chinese.py](python/translate_with_chinese.py) | Python | Chinese-related translation (`zh -> en`) with Chinese prompt template |
+| [translate_without_chinese.py](python/translate_without_chinese.py) | Python | Non-Chinese translation (`en -> fr`) with English prompt template |
+| [concurrent_translate.py](python/concurrent_translate.py) | Python | 4-way concurrent stateless streaming with single-stream cancellation isolation |
+| [async_init.py](python/async_init.py) | Python | Parallel loading (`async_init=True`, `load_threads=3`) vs single-threaded loading |
+| [long_text_translate.py](python/long_text_translate.py) | Python | Long-document (>2,000 chars) natural-boundary + dynamic token-budget segmented translation |
 
 ## Before you run
 
@@ -18,84 +18,73 @@ Complete [Install](../README.md#1-install) and [Get the model](../README.md#2-ge
 
 ## Python examples
 
-### translate_with_chinese.py
-
-Chinese-English and English-Chinese streaming translation using the Chinese instruction template.
+### 1. Chinese-related translation
 
 ```bash
-python examples/python/translate_with_chinese.py
+python examples/python/translate_with_chinese.py --model-file models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu
 ```
 
-Output:
+Sample output:
 
 ```text
-There will be a meeting at 9:30 am tomorrow. Please arrive at the meeting room ten minutes in advance. After the meeting, we will send the discussion results to all colleagues.
-会议明天上午九点半开始。请提前十分钟到达。我们会之后把讨论结果发送给所有同事。
+The meeting starts at 9:30 am tomorrow. Please arrive ten minutes in advance.
+finish_reason=stop stats={'cached_tokens': 0, 'context_tokens': 32, 'decode_ms': 473.46, 'decode_tokens_per_second': 35.91, 'generated_tokens': 18, 'lm_ttft_ms': 50.31, 'new_prefill_tokens': 32, 'prefill_error_threshold': 0, 'prefill_ms': 49.08, 'prefill_tokens_per_second': 651.98, 'prompt_tokens': 32, 'total_native_request_ms': 523.77}
 ```
 
-### translate_without_chinese.py
-
-English-French streaming translation using the English instruction template.
+### 2. Non-Chinese translation
 
 ```bash
-python examples/python/translate_without_chinese.py
+python examples/python/translate_without_chinese.py --model-file models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu
 ```
 
-Output:
+Sample output:
 
 ```text
-La réunion commence à neuf heures trente demain matin. Veuillez arriver dix minutes en avance. Nous transmettrons les résultats de la discussion à tous les collègues plus tard.
+La réunion commence à neuf heures trente demain matin. Veuillez arriver dix minutes en avance.
+finish_reason=stop stats={'cached_tokens': 0, 'context_tokens': 39, 'decode_ms': 762.80, 'decode_tokens_per_second': 36.71, 'generated_tokens': 29, 'lm_ttft_ms': 53.97, 'new_prefill_tokens': 39, 'prefill_error_threshold': 0, 'prefill_ms': 52.80, 'prefill_tokens_per_second': 738.68, 'prompt_tokens': 39, 'total_native_request_ms': 816.77}
 ```
 
-### concurrent_translate.py
-
-Four concurrent streaming translations on a single `LanguageModel(..., max_concurrency=4)` instance.
+### 3. Concurrent stateless translation
 
 ```bash
-python examples/python/concurrent_translate.py
+python examples/python/concurrent_translate.py --model-file models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu --max-concurrency 4
 ```
 
-Output:
+Sample output:
 
 ```text
-[en->zh] 边缘NPU同时处理多个翻译请求。
-[en->fr] Bonjour à tous. Commençons la revue.
-[zh->en] There will be a meeting at 9:30 am tomorrow. Please arrive at the meeting room ten minutes in advance.
-[zh->ja] 本日の発表会にご参加いただき、ありがとうございます。エンドサイド翻訳モデルをご体験いただけます。
+[0] finish_reason=stop: Today, the weather is clear, making it suitable for a walk outside.
+[1] finish_reason=cancelled: 金曜
+[2] finish_reason=stop: Le train part de la plateforme quatre à midi.
+[3] finish_reason=stop: Bitte überprüfen Sie die Sensordaten vor dem Beginn des Tests.
 ```
 
-### async_init.py
-
-Accelerated multi-shard loading with `async_init=True`.
+### 4. Parallel initialization
 
 ```bash
-python examples/python/async_init.py
+python examples/python/async_init.py --model-file models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu --load-threads 3
 ```
 
-Output:
+Sample output:
 
 ```text
-The meeting will start at 9:30 am tomorrow. Please arrive ten minutes in advance.
+async_init=True  (load_threads=3): 1466.8 ms -> The end-side acceleration engine supports parallel loading to reduce the cold start time.
+async_init=False (load_threads=1): 2126.8 ms -> The end-side acceleration engine supports parallel loading to reduce the cold start time.
 ```
 
-## C example
-
-### translate.c
-
-Demonstrates opening the model with `hy_mt2_model_open`, streaming a translation via `hy_mt2_stream_start_json` / `hy_mt2_stream_next_json`, and releasing resources cleanly.
-
-Build against the headers and prebuilt library in `sdk/`:
+### 5. Long-document segmented translation
 
 ```bash
-runtime_dir=$(python -c "import pathlib,pandora_runtime; print(pathlib.Path(pandora_runtime.__file__).parent)")
-cc -std=c99 -Wall -Wextra -Werror -I sdk/include examples/c/translate.c -L sdk/lib -L"$runtime_dir" -Wl,--no-as-needed -l:libpandora_runtime.so.5 -Wl,--as-needed -Wl,-rpath,"$runtime_dir" -lhy_mt2 -Wl,-rpath,'$ORIGIN/../../sdk/lib' -o examples/c/translate
-examples/c/translate models
+python examples/python/long_text_translate.py --model-file models/targets/pnpu/HY-MT2-1.8B-Q4_K_M.pnpu
 ```
 
-Output:
+Sample output:
 
 ```text
-{"final":true,"text":"早上好。","thinking":"","finish_reason":"stop",...}
-```
+Document length: 2743 chars -> 2 segments (context_usable_tokens=8190)
+Segment 1/2: chars=1830 finish_reason=stop generated_tokens=125
+Segment 2/2: chars=913 finish_reason=stop generated_tokens=124
 
-See [C ABI](../docs/C_ABI.md) for ownership and error handling.
+--- Translated preview (first 400 chars) ---
+The deployment of on-device large language models faces multiple constraints related to computing power, memory bandwidth, and power consumption. By compiling the model weights and computation graphs offline into encrypted instruction representations suitable for specialized neural network processors, applications can reliably perform multilingual document translation and real-time streaming outpu
+```

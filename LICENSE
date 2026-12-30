@@ -12,10 +12,10 @@ It does not replace or revoke upstream or third-party permissions. Binary form
 or quantization does not by itself establish proprietary rights.
 
 Model weights and tokenizer data are distributed separately and retain their
-applicable upstream terms. This SDK includes Qualcomm Genie linked into
-sdk/lib/libhy_mt2.so and unchanged Qualcomm QNN user-space runtime libraries in
-sdk/lib/qnn248/. These components retain their supplier and open-source terms;
-see sdk/lib/THIRD_PARTY_NOTICES.txt, sdk/lib/LICENSES/ and sdk/lib/qnn248/.
+applicable upstream terms. sdk/lib/libhy_mt2.so statically links llama.cpp /
+ggml (MIT) and nlohmann/json (MIT), and pairs with Hexagon HTP DSP skel
+libraries in sdk/lib/pnpu/. These components retain their open-source and
+supplier terms; see sdk/lib/THIRD_PARTY_NOTICES.txt and sdk/lib/LICENSES/.
 Device BSP/drivers, AidLMS, FastRPC, DSP firmware and basic system libraries are
 external device prerequisites and are not bundled. They retain their own terms.
 

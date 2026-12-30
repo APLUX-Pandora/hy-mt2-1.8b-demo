@@ -46,14 +46,18 @@ HY_MT2_API const char *hy_mt2_last_error(void);
 /* Free a heap-allocated UTF-8 JSON string returned by this library. NULL is a no-op. */
 HY_MT2_API void hy_mt2_free_string(char *str);
 
-/* Open a Hy-MT2-1.8B model from `model_dir`.
- * `runtime` may be NULL to use the default SDK Runtime (CPU default, burst, normal, device 0).
+/* Open a Hy-MT2-1.8B encrypted .pnpu model from `model_file`.
+ * `runtime` may be NULL to use the default SDK Runtime (CPU default, burst, device 0).
  * `options_json` may be NULL or a JSON object with optional fields:
- *   - "max_concurrency": positive integer (default 1)
- *   - "async_init": boolean (default false; non-boolean returns HY_MT2_ERR_INVALID_ARGUMENT)
+ *   - "model_file": explicit path to an encrypted .pnpu file (overrides `model_file` when provided)
+ *   - "context_length": "auto" (default 8192) or integer >= 512 up to model train_ctx
+ *   - "kv_cache_type": "auto" (default, resolves to "q8_0"), "q8_0", or "f16"
+ *   - "max_concurrency": positive integer in 1..64 (default 1)
+ *   - "async_init": boolean (default true; non-boolean returns HY_MT2_ERR_INVALID_ARGUMENT)
+ *   - "load_threads": positive integer in 1..16 (default 3 when async_init is true)
  * On failure, `*out_model` is set to NULL. */
 HY_MT2_API hy_mt2_status_t hy_mt2_model_open(
-    const char *model_dir,
+    const char *model_file,
     pandora_runtime_t *runtime,
     const char *options_json,
     hy_mt2_model_t **out_model);
@@ -62,7 +66,7 @@ HY_MT2_API hy_mt2_status_t hy_mt2_model_open(
  * Returns HY_MT2_ERR_BUSY if any stream or generation is still active. */
 HY_MT2_API hy_mt2_status_t hy_mt2_model_close(hy_mt2_model_t *model);
 
-/* Query model capabilities, runtime status, async_init, max_concurrency and context limits as JSON.
+/* Query model capabilities, runtime settings, async_init, max_concurrency and dynamic context limits as JSON.
  * Caller frees `*out_json` with `hy_mt2_free_string`. */
 HY_MT2_API hy_mt2_status_t hy_mt2_model_query_json(
     hy_mt2_model_t *model,
@@ -82,7 +86,7 @@ HY_MT2_API hy_mt2_status_t hy_mt2_model_count_tokens_json(
  *   - "messages": array with optional leading system message + one user message (text only)
  *   - optional: "max_new_tokens" (positive int or null for unlimited), "do_sample" (bool),
  *     "temperature", "top_p", "top_k", "repetition_penalty", "presence_penalty",
- *     "frequency_penalty", "seed"
+ *     "frequency_penalty", "seed", "prefill_error_threshold" (int 0..99, default 0)
  * Omitted/null parameters use unified LM defaults (greedy, seed 42, unlimited output).
  * Returns JSON with: text, thinking (""), finish_reason ("stop"|"length"|"cancelled"), statistics.
  * Caller frees `*out_json` with `hy_mt2_free_string`. */
